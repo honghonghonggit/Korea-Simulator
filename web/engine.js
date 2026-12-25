@@ -13,19 +13,20 @@ export class Engine {
     const at = Engine.MODEL_FIELDS.map((n) => e.put(model[n]));
     e.group = at[at.length - 1];
     e.model = e.words([R, G, ...at]);
-    e.tables = [0, 1].map(() => {
-      const t = [...Array(5)].map(() => e.alloc(R * CELLS * 4)).concat([0, 1].map(() => e.alloc(G * R * R * 4)));
-      return e.words(t);
-    });
-    e.work = e.alloc(8 * 3 * R);
+    const small = () => e.alloc(R * CELLS * 4), big = () => e.alloc(G * R * R * 4);
+    const base = [...Array(5)].map(small).concat(big(), big()), extra = [small(), big(), big()];
+    // 정책이 바꾸는 것은 출산율과 extra뿐이라 이사 표는 두 세계가 함께 쓴다
+    const other = [...base]; other[4] = small();
+    e.policy = e.alloc(12);
+    e.tables = [e.words([...base, ...extra, 0]), e.words([...other, ...extra, e.policy])];
+    e.work = e.alloc(8 * 4 * R);
     e.len = R * CELLS + EXTRA * R;
     e.out = e.alloc(e.len * 8);
     e.life = e.alloc(4 * 256);
     e.diffAt = e.alloc(16);
     e.policyBirth = e.alloc(4 * R);
-    e.ruleSpace = e.alloc(8 * (24 + G + 2 * R + 8));
+    e.ruleSpace = e.alloc(8 * (24 + G + 2 * R));
     e.x.tables(e.model, 0, e.tables[0], e.work);
-    e.x.tables(e.model, 0, e.tables[1], e.work);
     e.floor = e.alloc(0);  // 여기 뒤는 실행마다 다시 쓴다
     return e;
   }
@@ -44,14 +45,14 @@ export class Engine {
     const m = this.x.memory.buffer, R = this.R, G = this.G, u8 = new Uint8Array(m);
     u8.set(new Uint8Array(birth.buffer, birth.byteOffset, birth.byteLength), this.policyBirth);
     if (rules.length > 8) throw new Error('규칙이 너무 많습니다');
-    let p = this.ruleSpace + 24 * 8 + 16;
+    let p = this.ruleSpace + 24 * 8;
     const v = new DataView(m);
     rules.forEach((r, i) => {
       const at = this.ruleSpace + 24 * i;
       [[r.group, G], [r.from, R], [r.to, R]].forEach(([a, n], j) => { u8.set(a, p); v.setUint32(at + 4 * j, p, true); p += n; });
       v.setFloat64(at + 16, r.factor, true);
     });
-    const pol = this.ruleSpace + 24 * 8;
+    const pol = this.policy;
     v.setUint32(pol, this.policyBirth, true); v.setUint32(pol + 4, rules.length, true); v.setUint32(pol + 8, this.ruleSpace, true);
     this.x.tables(this.model, pol, this.tables[1], this.work);
   }

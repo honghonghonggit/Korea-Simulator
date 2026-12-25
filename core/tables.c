@@ -39,26 +39,32 @@ static void cells(const Model *m, const Policy *p, u32 *die, u32 *left, u32 *arr
 }
 
 // 이사: 확률(출발->도착) = 이동 인원 x 도착지 끌림 a x 출발지 계수 c x 정책 배율.
-// 정책이 이사를 줄이면 그만큼 살던 곳에 남는다.
-void build_tables(const Model *m, const Policy *p, u32 *out[7], double *work) {
+// 표에는 정책 전의 이사를 담고, 정책이 늘린 몫만 extra에 따로 담는다. 줄인 몫은 sim.c가 이사를 취소해 반영한다.
+void build_tables(const Model *m, const Policy *p, u32 *out[TABLES], double *work) {
   u32 R = m->regions;
-  double *w = work, *q = work + R;
+  double *w = work, *q = work + R, *more = work + 3 * R;
   u32 *stack = (u32 *)(work + 2 * R);
   cells(m, p, out[0], out[1], out[2], out[4]);
   for (u32 g = 0; g < m->groups; g++) for (u32 o = 0; o < R; o++) {
     const u32 *f = m->flow + ((u64)m->band[g] * R + o) * R;
     const float *a = m->pull + g * R;
-    double c = m->push[g * R + o], total = 0;
+    double c = m->push[g * R + o], total = 0, kept = 0, added = 0;
     for (u32 d = 0; d < R; d++) {
+      double x = policy_factor(p, g, o, d);
       w[d] = (double)f[d] * a[d] * c;
-      for (u32 k = 0; p && k < p->rules; k++) {
-        const Rule *z = &p->rule[k];
-        if (z->group[g] && z->from[o] && z->to[d]) w[d] *= z->factor;
-      }
       total += w[d];
+      kept += x < 1 ? w[d] * x : w[d];
+      more[d] = x > 1 ? w[d] * (x - 1) : 0;
+      added += more[d];
     }
-    u32 row = (g * R + o) * R, prob = fix(total < 0.9 ? total : 0.9);
+    u32 row = (g * R + o) * R, move = fix(total < 0.9 ? total : 0.9), extra = 0;
     alias(w, total, R, out[5] + row, out[6] + row, q, stack);
-    for (u32 x = 0; x < CELLS; x++) if (m->group[x] == g) out[3][o * CELLS + x] = prob;
+    // 원래 이사가 일어나지 않은 사람에게만 더하므로 그 확률로 나눈다.
+    if (added > 0) {
+      double e = added / (1 - kept);
+      extra = fix(e < 0.9 ? e : 0.9);
+      alias(more, added, R, out[8] + row, out[9] + row, q, stack);
+    }
+    for (u32 x = 0; x < CELLS; x++) if (m->group[x] == g) { out[3][o * CELLS + x] = move; out[7][o * CELLS + x] = extra; }
   }
 }

@@ -32,7 +32,7 @@ int API(add_chunk)(u32 index, u32 stride, u32 people, u32 extra, const u64 *cum,
   count++;
   return 0;
 }
-// ra, rb: 일곱 표의 주소. out: 세계마다 pop, born, dead, in, out, arrived, gone을 이어 붙인 자리
+// ra, rb: 표 열 개와 정책의 주소. out: 세계마다 pop, born, dead, in, out, arrived, gone을 이어 붙인 자리
 int API(step)(u32 year, const unsigned char *group, const Rates *ra, const Rates *rb, u32 *out) {
   u32 len = regions * CELLS + EXTRA * regions;
   for (u32 i = 0; i < len * 2; i++) out[i] = 0;

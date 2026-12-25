@@ -29,15 +29,16 @@ def toy(seed=0, people=400_000):
         flow=flow, pull=np.ones((8, R)), push=size / flow.sum(-1)[band], band=band, group=GROUP)
 
 
-def policy(birth=1.0, move=1.0):
+def policy(birth=1.0, move=1.0, into=1.0):
     young, all_ = np.tile([0, 1, 0, 0], 2), np.ones(R)
-    return Policy(np.full(R, birth), [(young, all_, np.arange(R) < 3, move)] if move != 1 else [])
+    rules = [(young, all_, np.arange(R) < 3, move)] if move != 1 else []
+    return Policy(np.full(R, birth), rules + ([(np.ones(8), all_, np.arange(R) == 2, into)] if into != 1 else []))
 
 
 def test_matches_independent_calculation():
     """시드 40개의 평균이 칸 단위 계산과 같은지 본다. 지역 x 성 x 10세 묶음별 z값의 퍼짐이 1이어야 한다."""
     pop, m = toy()
-    p = policy(1.2, 0.5)
+    p = policy(1.2, 0.5, 3.0)
     exact, r, t = pop.astype(float), m.rates(p), m.tables(p)
     for _ in range(10):
         exact = expected.step(exact, r)
@@ -94,6 +95,21 @@ def test_policy_touches_only_people_it_can_reach():
     d = w.diff()
     assert d["only_b"] > 0 and d["only_a"] == d["other_region"] == d["alive_differs"] == 0
     assert int(b.pop.sum()) > int(a.pop.sum())
+
+
+def test_move_policy_leaves_unrelated_moves_alone():
+    """0~2번 지역으로 가는 청년 이사만 줄이면, 첫해에 달라진 사람은 모두 원래 그리로 갔을 청년이어야 한다."""
+    pop, m = toy()
+    w = World(pop, 2020, GROUP, paired=True)
+    w.step(m.tables(), m.tables(policy(move=0.5)))
+    changed = 0
+    for k in range(64):
+        for i in range(w.size(k)):
+            a, b = w.peek(k, i), w.peek(k, i, True)
+            if a != b and i * 64 + k < pop.sum():
+                changed += 1
+                assert (a >> 9 & 1023) < 3 and 20 <= 120 - (a & 255) < 35
+    assert changed > 100
 
 
 def test_paired_world_equals_running_alone():

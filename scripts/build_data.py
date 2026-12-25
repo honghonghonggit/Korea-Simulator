@@ -91,7 +91,7 @@ def main():
         assert pop[k].sum() == official, (y, pop[k].sum(), official)
 
     # 이동: 출발지와 도착지가 있는 표. 시군구 안에서 옮긴 것은 뺀다.
-    f = pd.read_parquet(RAW / "od.parquet")
+    f = pd.read_parquet(RAW / "od.parquet", filters=[("dataset", "==", "flow"), ("unit", "==", "sgg")])
     f = f[(f.ori != f.des) & (f.ageGroup != "전체") & (f.gender != "전체")]
     unknown = (set(f.ori) | set(f.des)) - set(code_to_region)
     assert not unknown, f"이름을 모르는 지역 코드 {sorted(unknown)}"

@@ -19,7 +19,7 @@ OUT = ROOT / "web/data"
 
 def map_paths():
     """시군구 경계(미터)를 화면 좌표의 SVG 경로로 바꾼다."""
-    g = json.loads((ROOT / "data/raw/map.geojson").read_text())
+    g = json.loads((ROOT / "data/map.geojson").read_text())
     rings = {f["properties"]["r"]: [r for p in (f["geometry"]["coordinates"] if f["geometry"]["type"] == "MultiPolygon"
              else [f["geometry"]["coordinates"]]) for r in p] for f in g["features"]}
     # 울릉도는 본토에서 멀어 지도를 줄이므로 안쪽으로 당겨 그린다.

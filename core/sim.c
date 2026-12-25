@@ -1,12 +1,12 @@
 #include "sim.h"
 
-enum { EV_DIE, EV_MOVE, EV_DEST, EV_BIRTH, EV_SEX, EV_CHILD, EV_ARRIVE };
+enum { EV_DIE, EV_MOVE, EV_DEST, EV_BIRTH, EV_SEX, EV_CHILD, EV_ARRIVE, EV_KEEP, EV_EXTRA, EV_EXTRA_DEST };
 
 // 난수는 순서대로 뽑지 않고 (사람, 해, 사건)에서 바로 계산한다.
 // 그래서 스레드 수와 무관하게 결과가 같고, 정책을 바꿔도 관계없는 사람의 운은 그대로다.
 // 출생연도를 섞는 이유: 신생아 열쇠는 32비트 해시라 드물게 겹치는데, 출생연도까지 같아야 같은 운을 갖게 된다.
 static inline u32 draw(u32 seed, u32 key, u32 birth, u32 year, u32 event) {
-  u64 x = ((u64)key << 32 | (u64)(year * 8 + event) << 8 | birth) ^ (u64)seed * 0x9e3779b97f4a7c15ULL;
+  u64 x = ((u64)key << 32 | (u64)(year * 16 + event) << 8 | birth) ^ (u64)seed * 0x9e3779b97f4a7c15ULL;
   x ^= x >> 33; x *= 0xff51afd7ed558ccdULL;
   x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ULL;
   return (u32)(x >> 32);
@@ -29,6 +29,12 @@ void sim_init_chunk(Chunk *c, const u64 *cum, u32 regions, u32 year) {
 
 enum { KID = 1, ARRIVAL = 2 };
 
+static inline u32 pick(const u32 *cut, const u32 *other, u32 n, u32 u) {
+  u64 w = (u64)u * n;
+  u32 j = (u32)(w >> 32);
+  return (u32)w < cut[j] ? j : other[j];
+}
+
 // 한 사람의 한 해. 이 사람 옆에 새로 생길 사람을 비트로 돌려준다(KID 아이, ARRIVAL 새로 등록된 또래).
 // 새로 등록된 사람은 이사 전 지역(*from)에 나타난다.
 static inline u32 live(u32 *ps, u32 key, u32 year, u32 seed, u32 regions, const unsigned char *group,
@@ -48,11 +54,20 @@ static inline u32 live(u32 *ps, u32 key, u32 year, u32 seed, u32 regions, const 
   // 출산은 이사 전 지역의 출산율을 따르고, 아이는 이사한 뒤의 지역에 등록된다.
   if (r->birth[cell] && draw(seed, key, by, year, EV_BIRTH) < r->birth[cell]) made |= KID;
   if (r->arrive[cell] && draw(seed, key, by, year, EV_ARRIVE) < r->arrive[cell]) made |= ARRIVAL;
-  if (draw(seed, key, by, year, EV_MOVE) < r->move[cell]) {
-    u32 row = (group[who] * regions + reg) * regions;
-    u64 w = (u64)draw(seed, key, by, year, EV_DEST) * regions;
-    u32 j = (u32)(w >> 32);
-    u32 to = (u32)w < r->alias_p[row + j] ? j : r->alias_j[row + j];
+  // 정책이 있어도 원래의 이사와 행선지는 같은 난수로 정하고, 정책이 건드린 이사만 취소하거나 더한다.
+  // 행선지 표를 통째로 바꾸면 정책과 관계없는 사람의 행선지까지 우연히 달라진다.
+  u32 row = (group[who] * regions + reg) * regions, to = reg;
+  u32 coin = draw(seed, key, by, year, EV_MOVE);
+  if (coin < r->move[cell]) {
+    to = pick(r->alias_p + row, r->alias_j + row, regions, draw(seed, key, by, year, EV_DEST));
+    if (r->policy) {
+      double f = policy_factor(r->policy, group[who], reg, to);
+      if (f < 1 && draw(seed, key, by, year, EV_KEEP) >= f * 4294967296.0) to = reg;
+    }
+  }
+  if (to == reg && r->policy && r->extra[cell] && draw(seed, key, by, year, EV_EXTRA) < r->extra[cell])
+    to = pick(r->extra_p + row, r->extra_j + row, regions, draw(seed, key, by, year, EV_EXTRA_DEST));
+  if (to != reg) {
     t->out[reg]++; t->in[to]++;
     reg = to;
     *ps = s = (s & ~S_REGION_MASK) | to << 9;

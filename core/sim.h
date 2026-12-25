@@ -21,6 +21,9 @@ typedef struct {
   const u32 *die, *left;      // left는 사망+말소를 합친 확률(한 난수로 둘을 가른다)
   const u32 *arrive, *move, *birth;
   const u32 *alias_p, *alias_j;  // [이사 묶음][출발][도착], 이동할 곳을 고르는 별칭표
+  // 정책이 이사를 바꾸는 부분. 원래 이사는 배율만큼만 받아들이고(1보다 작을 때), 늘어난 몫은 따로 뽑는다.
+  const u32 *extra, *extra_p, *extra_j;
+  const struct Policy *policy;
 } Rates;
 
 typedef struct {
@@ -58,7 +61,16 @@ typedef struct {
   const unsigned char *band, *group;      // [groups] 이동 표 묶음 번호, [CELLS] 이사 묶음 번호
 } Model;
 typedef struct { const unsigned char *group, *from, *to; double factor; } Rule;
-typedef struct { const float *birth; u32 rules; const Rule *rule; } Policy;
-void build_tables(const Model *m, const Policy *p, u32 *out[7], double *work);
+typedef struct Policy { const float *birth; u32 rules; const Rule *rule; } Policy;
+static inline double policy_factor(const Policy *p, u32 g, u32 from, u32 to) {
+  double f = 1;
+  for (u32 k = 0; p && k < p->rules; k++) {
+    const Rule *z = &p->rule[k];
+    if (z->group[g] && z->from[from] && z->to[to]) f *= z->factor;
+  }
+  return f;
+}
+#define TABLES 10
+void build_tables(const Model *m, const Policy *p, u32 *out[TABLES], double *work);
 u32 sim_trace(const Chunk *c, u32 i, u32 world_b, u32 start, u32 end, u32 seed, u32 regions,
               const unsigned char *group, const Rates *r, const u64 *cum, u32 *out);

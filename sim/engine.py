@@ -80,7 +80,9 @@ class Model:
 
     def tables(self, policy=None):
         R, G = self.R, self.G
-        out = [np.zeros((R, CELLS), np.uint32) for _ in range(5)] + [np.zeros((G, R, R), np.uint32) for _ in range(2)]
+        out = [np.zeros((R, CELLS), np.uint32) for _ in range(5)] 
+        out += [np.zeros((G, R, R), np.uint32) for _ in range(2)] + [np.zeros((R, CELLS), np.uint32)]
+        out += [np.zeros((G, R, R), np.uint32) for _ in range(2)]
         m = _Model(R, G, *[getattr(self, n).ctypes.data for n in TYPES])
         p, keep = None, []
         if policy:
@@ -91,9 +93,10 @@ class Model:
                 rules[i] = _Rule(*[v.ctypes.data for v in arr], float(x))
             birth = np.ascontiguousarray(policy.birth, dtype=np.float32)
             keep += [birth, rules]
-            p = ct.byref(_Policy(birth.ctypes.data, len(policy.rules), ct.cast(rules, _P)))
-        _lib.w_tables(ct.byref(m), p, (_P * 7)(*[x.ctypes.data for x in out]))
-        return Tables(out)
+            p = _Policy(birth.ctypes.data, len(policy.rules), ct.cast(rules, _P))
+            keep.append(p)
+        _lib.w_tables(ct.byref(m), ct.byref(p) if p else None, (_P * 10)(*[x.ctypes.data for x in out]))
+        return Tables(out, p, keep)
 
 
 @dataclass
@@ -108,9 +111,9 @@ class Exact:
 
 
 class Tables:
-    def __init__(self, arrays):
-        self.arrays = arrays
-        self.ptr = (_P * 7)(*[x.ctypes.data for x in arrays])
+    def __init__(self, arrays, policy, keep):
+        self.arrays, self.keep = arrays, keep
+        self.ptr = (_P * 11)(*[x.ctypes.data for x in arrays], ct.addressof(policy) if policy else None)
 
 
 @dataclass

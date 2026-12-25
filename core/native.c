@@ -27,11 +27,15 @@ void w_free(World *w) {
   for (int k = 0; k < CHUNKS; k++) { free(w->c[k].a); free(w->c[k].b); free(w->c[k].mother); free(w->c[k].key); }
   free(w);
 }
+// r[0..9]는 build_tables가 만든 표, r[10]은 정책(없으면 0)
+static Rates as_rates(const u32 *const *r) {
+  return (Rates){r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], (const Policy *)r[10]};
+}
 // out[세계]: pop[regions*CELLS], born, dead, in, out, arrived, gone 순서로 이어 붙인 배열
 int w_step(World *w, const unsigned char *group, const u32 *const *ra, const u32 *const *rb, u32 *out) {
   u32 R = w->regions, len = R * CELLS + EXTRA * R, worlds = w->paired ? 2 : 1, bad = 0;
-  Rates A = {ra[0], ra[1], ra[2], ra[3], ra[4], ra[5], ra[6]}, B = A;
-  if (w->paired) B = (Rates){rb[0], rb[1], rb[2], rb[3], rb[4], rb[5], rb[6]};
+  Rates A = as_rates(ra), B = A;
+  if (w->paired) B = as_rates(rb);
   memset(out, 0, 4ul * len * worlds);
   w->year++;
   #pragma omp parallel reduction(| : bad)
@@ -65,13 +69,13 @@ u64 w_hash(World *w) {
   return h;
 }
 // 파이썬에서 표를 만들 때 쓴다. rules는 (묶음, 출발, 도착) 표시와 배율
-void w_tables(const Model *m, const Policy *p, u32 *out[7]) {
-  double *work = malloc(sizeof(double) * 3 * m->regions);
+void w_tables(const Model *m, const Policy *p, u32 *out[TABLES]) {
+  double *work = malloc(sizeof(double) * 4 * m->regions);
   build_tables(m, p, out, work);
   free(work);
 }
 u32 w_trace(World *w, u32 k, u32 i, u32 world_b, u32 start, const unsigned char *group, const u32 *const *r, const u64 *cum, u32 *out) {
-  Rates R = {r[0], r[1], r[2], r[3], r[4], r[5], r[6]};
+  Rates R = as_rates(r);
   return sim_trace(&w->c[k], i, world_b, start, w->year, w->seed, w->regions, group, &R, cum, out);
 }
 u32 w_peek(World *w, u32 k, u32 i, u32 b) { return i < w->c[k].n ? (b ? w->c[k].b : w->c[k].a)[i] : 0; }
