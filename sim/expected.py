@@ -7,7 +7,7 @@ import numpy as np
 BOY = 0.5125
 
 
-def step(pop, r, group_table):
+def step(pop, r):
     pop = np.asarray(pop, float)
     alive = pop * (1 - r.die) * (1 - r.gone)
     births = alive * r.birth
@@ -16,7 +16,7 @@ def step(pop, r, group_table):
     move_kids = births * r.move
     now = alive - leave
     born = stay_kids.sum((1, 2))
-    table = group_table.reshape(2, -1)
+    table = r.group.reshape(2, -1)
     for g in range(r.dest.shape[0]):
         for s in (0, 1):
             m = table[s] == g

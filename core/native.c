@@ -64,5 +64,17 @@ u64 w_hash(World *w) {
   }
   return h;
 }
+// 파이썬에서 표를 만들 때 쓴다. rules는 (묶음, 출발, 도착) 표시와 배율
+void w_tables(const Model *m, const Policy *p, u32 *out[7]) {
+  double *work = malloc(sizeof(double) * 3 * m->regions);
+  build_tables(m, p, out, work);
+  free(work);
+}
+u32 w_trace(World *w, u32 k, u32 i, u32 world_b, u32 start, const unsigned char *group, const u32 *const *r, const u64 *cum, u32 *out) {
+  Rates R = {r[0], r[1], r[2], r[3], r[4], r[5], r[6]};
+  return sim_trace(&w->c[k], i, world_b, start, w->year, w->seed, w->regions, group, &R, cum, out);
+}
+u32 w_peek(World *w, u32 k, u32 i, u32 b) { return i < w->c[k].n ? (b ? w->c[k].b : w->c[k].a)[i] : 0; }
+u32 w_size(World *w, u32 k) { return w->c[k].n; }
 u64 w_count(World *w) { u64 n = 0; for (int k = 0; k < CHUNKS; k++) n += w->c[k].n; return n; }
 void w_threads(int n) { omp_set_num_threads(n); }

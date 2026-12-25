@@ -1,4 +1,4 @@
-"""C 엔진(core/)을 파이썬에서 부른다. 확률은 여기서 정수로 바꿔 넘긴다."""
+"""C 엔진(core/)을 파이썬에서 부른다."""
 import ctypes as ct
 import subprocess
 from dataclasses import dataclass
@@ -8,6 +8,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 AGES, SEXES = 101, 2
+CELLS = SEXES * AGES
 EXTRA = 6  # 지역별로 세는 것: Year의 pop 다음 항목들
 subprocess.run(["make", "-s", "sim/_core.so"], cwd=ROOT, check=True)
 _lib = ct.CDLL(str(ROOT / "sim/_core.so"))
@@ -17,6 +18,11 @@ _lib.w_new.argtypes = [_P, ct.c_uint32, ct.c_uint32, ct.c_uint32, ct.c_int, ct.c
 _lib.w_step.argtypes = [_P] * 5
 _lib.w_free.argtypes = _lib.w_hash.argtypes = _lib.w_count.argtypes = [_P]
 _lib.w_diff.argtypes = [_P, _P]
+_lib.w_tables.argtypes = [_P, _P, _P]
+_lib.w_trace.argtypes = [_P, ct.c_uint32, ct.c_uint32, ct.c_uint32, ct.c_uint32, _P, _P, _P, _P]
+_lib.w_peek.argtypes = [_P, ct.c_uint32, ct.c_uint32, ct.c_uint32]
+_lib.w_size.argtypes = [_P, ct.c_uint32]
+_lib.w_peek.restype = _lib.w_size.restype = _lib.w_trace.restype = ct.c_uint32
 _lib.w_hash.restype = _lib.w_count.restype = ct.c_uint64
 
 
@@ -24,48 +30,87 @@ def set_threads(n):
     _lib.w_threads(n)
 
 
-def to_u32(p):
-    return np.minimum(np.round(np.clip(p, 0, 1) * 2.0**32), 2.0**32 - 1).astype(np.uint32)
+class _Model(ct.Structure):
+    _fields_ = [("regions", ct.c_uint32), ("groups", ct.c_uint32)] + [
+        (n, _P) for n in ("die", "gone", "arrive", "birth_level", "birth_curve", "flow", "pull", "push", "band", "group")]
 
 
-def alias_tables(prob):
-    """[..., K] 확률을 별칭표로 바꾼다. 갈 곳을 고르는 데 드는 시간이 지역 수와 무관해진다."""
-    k = prob.shape[-1]
-    flat = prob.reshape(-1, k)
-    cut = np.ones_like(flat)
-    other = np.tile(np.arange(k, dtype=np.uint32), (len(flat), 1))
-    for row in range(len(flat)):
-        q = flat[row] / flat[row].sum() * k
-        small, large = [i for i in range(k) if q[i] < 1], [i for i in range(k) if q[i] >= 1]
-        while small and large:
-            s, g = small.pop(), large[-1]
-            cut[row, s], other[row, s] = q[s], g
-            q[g] -= 1 - q[s]
-            if q[g] < 1:
-                small.append(large.pop())
-    return to_u32(cut).reshape(prob.shape), other.reshape(prob.shape)
+class _Rule(ct.Structure):
+    _fields_ = [("group", _P), ("start", _P), ("to", _P), ("factor", ct.c_double)]
+
+
+class _Policy(ct.Structure):
+    _fields_ = [("birth", _P), ("rules", ct.c_uint32), ("rule", _P)]
 
 
 @dataclass
-class Rates:
-    """die(사망), gone(말소), arrive(새로 등록), move, birth: [지역, 성, 전년 말 나이].
+class Policy:
+    """birth: 지역별 출산율 배율. rules: (이사 묶음 표시, 출발 표시, 도착 표시, 배율) 목록."""
+    birth: np.ndarray
+    rules: list
 
-    dest: [이사 묶음, 출발, 도착] (행의 합 1). 묶음 번호는 성*101+나이로 찾는 표로 따로 준다.
-    """
+
+TYPES = dict(die=np.float32, gone=np.float32, arrive=np.float32, birth_level=np.float32, birth_curve=np.float32,
+             flow=np.uint32, pull=np.float32, push=np.float32, band=np.uint8, group=np.uint8)
+
+
+class Model:
+    """맞춘 모형. 항목의 모양은 core/sim.h의 Model과 같다. 화면에도 이 배열을 그대로 싣는다."""
+
+    def __init__(self, **arrays):
+        for name, kind in TYPES.items():
+            setattr(self, name, np.ascontiguousarray(arrays[name], dtype=kind))
+        self.R, self.G = len(self.birth_level), len(self.band)
+
+    def rates(self, policy=None):
+        """expected.py가 쓰는 실수 확률. 엔진용 정수 표와 따로 계산해 서로를 확인한다."""
+        R, G = self.R, self.G
+        f = self.flow.astype(float)[self.band] * self.pull[:, None, :].astype(float) * self.push[:, :, None].astype(float)
+        birth = np.zeros((R, SEXES, AGES))
+        birth[:, 1] = self.birth_level.astype(float)[:, None] * self.birth_curve.astype(float)
+        if policy:
+            birth *= np.asarray(policy.birth, float)[:, None, None]
+            for g, o, d, x in policy.rules:
+                f = f * np.where(np.einsum("g,o,d->god", g > 0, o > 0, d > 0), x, 1)
+        out = f.sum(-1)
+        move = np.minimum(out, 0.9).T[:, self.group].reshape(R, SEXES, AGES)
+        dest = np.where(out[..., None] > 0, f / np.maximum(out, 1e-300)[..., None], 1 / R)
+        spread = lambda x: np.broadcast_to(x.reshape(SEXES, AGES).astype(float), birth.shape)
+        return Exact(self.die.reshape(birth.shape).astype(float), spread(self.gone), spread(self.arrive), move, birth, dest, self.group)
+
+    def tables(self, policy=None):
+        R, G = self.R, self.G
+        out = [np.zeros((R, CELLS), np.uint32) for _ in range(5)] + [np.zeros((G, R, R), np.uint32) for _ in range(2)]
+        m = _Model(R, G, *[getattr(self, n).ctypes.data for n in TYPES])
+        p, keep = None, []
+        if policy:
+            rules = (_Rule * max(1, len(policy.rules)))()
+            for i, (g, o, d, x) in enumerate(policy.rules):
+                arr = [np.ascontiguousarray(v, dtype=np.uint8) for v in (g, o, d)]
+                keep += arr
+                rules[i] = _Rule(*[v.ctypes.data for v in arr], float(x))
+            birth = np.ascontiguousarray(policy.birth, dtype=np.float32)
+            keep += [birth, rules]
+            p = ct.byref(_Policy(birth.ctypes.data, len(policy.rules), ct.cast(rules, _P)))
+        _lib.w_tables(ct.byref(m), p, (_P * 7)(*[x.ctypes.data for x in out]))
+        return Tables(out)
+
+
+@dataclass
+class Exact:
     die: np.ndarray
     gone: np.ndarray
     arrive: np.ndarray
     move: np.ndarray
     birth: np.ndarray
     dest: np.ndarray
+    group: np.ndarray
 
-    def packed(self):
-        if not hasattr(self, "_t"):
-            arrays = [np.ascontiguousarray(to_u32(x)) for x in (self.die, self.die + (1 - self.die) * self.gone, self.arrive, self.move, self.birth)]
-            arrays += [np.ascontiguousarray(x) for x in alias_tables(self.dest)]
-            self._t = arrays
-            self._ptr = (_P * 7)(*[x.ctypes.data for x in arrays])
-        return self._ptr
+
+class Tables:
+    def __init__(self, arrays):
+        self.arrays = arrays
+        self.ptr = (_P * 7)(*[x.ctypes.data for x in arrays])
 
 
 @dataclass
@@ -84,14 +129,15 @@ class World:
         self.R = pop.shape[0]
         self.groups = np.ascontiguousarray(group_table, dtype=np.uint8)
         self.paired = paired
-        cum = np.cumsum(pop.reshape(-1).astype(np.uint64))
+        self.cum = cum = np.cumsum(pop.reshape(-1).astype(np.uint64))
+        self.start = year
         self._w = _lib.w_new(cum.ctypes.data, self.R, year, seed, paired, grow)
 
     def step(self, a, b=None):
         cells = self.R * SEXES * AGES
         size = cells + EXTRA * self.R
         out = np.zeros(size * (2 if self.paired else 1), np.uint32)
-        if _lib.w_step(self._w, self.groups.ctypes.data, a.packed(), b.packed() if self.paired else None, out.ctypes.data):
+        if _lib.w_step(self._w, self.groups.ctypes.data, a.ptr, b.ptr if self.paired else None, out.ctypes.data):
             raise MemoryError("신생아 자리가 모자란다. grow를 키운다.")
         res = [Year(o[:cells].reshape(self.R, SEXES, AGES), *o[cells:].reshape(EXTRA, self.R))
                for o in out.reshape(-1, size)]
@@ -104,6 +150,18 @@ class World:
 
     def fingerprint(self):
         return _lib.w_hash(self._w)
+
+    def size(self, chunk):
+        return _lib.w_size(self._w, chunk)
+
+    def peek(self, chunk, i, other=False):
+        return _lib.w_peek(self._w, chunk, i, int(other))
+
+    def life(self, chunk, i, tables, year, other=False):
+        """그 사람의 해마다 상태. 저장해 둔 것이 아니라 다시 살게 해서 얻는다."""
+        out = np.zeros(year - self.start + 1, np.uint32)
+        _lib.w_trace(self._w, chunk, i, int(other), self.start, self.groups.ctypes.data, tables.ptr, self.cum.ctypes.data, out.ctypes.data)
+        return out
 
     def ever(self):
         return _lib.w_count(self._w)

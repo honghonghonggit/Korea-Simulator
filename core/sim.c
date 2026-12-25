@@ -117,3 +117,41 @@ void sim_diff(const Chunk *c, Diff *d) {
     else if (a & S_ALIVE) d->other_region++;
   }
 }
+
+// 한 사람의 일생. 기록을 남겨 두지 않고, 난수가 사람마다 정해져 있으므로 그 사람만 다시 살게 해서 되살린다.
+// out[k]는 start+k년 말의 상태(태어나기 전은 0). 새로 생긴 사람은 엄마(또는 옆 사람)부터 따라가야 태어난 곳을 안다.
+u32 sim_trace(const Chunk *c, u32 i, u32 world_b, u32 start, u32 end, u32 seed, u32 regions,
+              const unsigned char *group, const Rates *r, const u64 *cum, u32 *out) {
+  static u32 line[64], pop[1024 * CELLS], side[EXTRA][1024];
+  Tally t = {pop, side[0], side[1], side[2], side[3], side[4], side[5]};
+  u32 depth = 0, s = 0, from = 0;
+  for (line[0] = i; line[depth] >= c->n0 && depth < 63; depth++) line[depth + 1] = c->mother[line[depth] - c->n0] & ~(1u << 31);
+  for (u32 y = start; y <= end; y++) out[y - start] = 0;
+  u32 year = start;
+  for (u32 d = depth + 1; d-- > 0;) {
+    u32 x = line[d];
+    if (x < c->n0) {
+      u64 id = c->first + (u64)c->stride * x;
+      u32 cell = 0;
+      while (cum[cell] <= id) cell++;
+      s = (start - YEAR0 - cell % AGES) | (cell % CELLS / AGES) << 8 | (cell / CELLS) << 9 | S_ALIVE | S_BORN;
+      if (d == 0) out[0] = s;
+    }
+    u32 key = x < c->n0 ? c->first + c->stride * x : c->key[x - c->n0], next = d ? c->key[line[d - 1] - c->n0] : 0;
+    u32 kind = d && c->mother[line[d - 1] - c->n0] >> 31 ? ARRIVAL : KID;
+    while (year < end) {
+      year++;
+      u32 by = S_BIRTH(s), made = live(&s, key, year, seed, regions, group, r, &t, &from);
+      if (d == 0) { out[year - start] = s; if (!(s & S_ALIVE)) return year; continue; }
+      if ((made & kind) && (draw(seed, key, by, year, EV_CHILD) ^ (kind == KID ? 0 : 0x5bd1e995u)) == next) {
+        u32 child = kind == KID ? year - YEAR0 : by;
+        u32 full = (world_b ? c->b : c->a)[line[d - 1]];
+        s = child | S_SEX(full) << 8 | (kind == KID ? S_REGION(s) : from) << 9 | S_ALIVE | S_BORN;
+        if (d == 1) out[year - start] = s;
+        break;
+      }
+      if (!(s & S_ALIVE)) return 0;  // 이 세계에서는 태어나지 않았다
+    }
+  }
+  return year;
+}

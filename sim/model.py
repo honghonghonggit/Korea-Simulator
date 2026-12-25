@@ -2,7 +2,7 @@
 import numpy as np
 
 from .data import FLOW_EDGE
-from .engine import AGES
+from .engine import AGES, Model
 
 A = np.arange(AGES)
 DEATH_LO = np.array([0, 1, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 101])
@@ -58,33 +58,42 @@ def fertility_curve(mean_age):
     return c / c.sum()
 
 
+def birth_curve(k):
+    return fertility_curve(k.mother_age[max(k.mother_age)])
+
+
 def fertility(k, years=3):
-    """[지역, 전년 말 나이] 여성이 1년 안에 낳아 연말에 0세로 등록될 아이 수.
+    """[지역] 출산 수준. birth_curve를 곱하면 여성이 1년 안에 낳아 연말에 0세로 등록될 아이 수가 된다.
 
     전국 수준은 마지막 해 그대로, 지역 사이의 높낮이는 최근 몇 해 평균을 쓴다.
     """
-    curve = fertility_curve(k.mother_age[max(k.mother_age)])
+    curve = birth_curve(k)
     ys = [y for y in sorted(k.pop) if y - 1 in k.pop][-years:]
     b = sum(k.pop[y][:, :, 0].sum(1) for y in ys)
     e = sum(k.pop[y - 1][:, 1] @ curve for y in ys)
     region = (b + 50 * b.sum() / e.sum()) / (e + 50)
     last = k.pop[ys[-1]][:, :, 0].sum() / ((k.pop[ys[-1] - 1][:, 1] @ curve) * region).sum()
-    return region[:, None] * last * curve[None]
+    return region * last
+
+
+def flow_counts(k, years=3):
+    """최근 이동 인원 [성, 나이대, 출발, 도착]과 그 기간의 인구 [성, 나이대, 지역]."""
+    ys = sorted(k.flow)[-years:]
+    f = sum(k.flow[y].astype(np.int64) for y in ys)
+    mid = sum((k.pop[y] + k.pop[y - 1]) / 2 for y in ys)
+    return f, np.maximum(band_sum(mid, np.array(FLOW_EDGE)).transpose(1, 2, 0), 1)
 
 
 def flow_rates(k, years=3):
     """[성, 나이대, 출발, 도착] 1년 동안 옮길 확률."""
-    ys = sorted(k.flow)[-years:]
-    f = sum(k.flow[y].astype(float) for y in ys)
-    mid = sum((k.pop[y] + k.pop[y - 1]) / 2 for y in ys)
-    n = band_sum(mid, np.array(FLOW_EDGE)).transpose(1, 2, 0)
-    return f / np.maximum(n, 1)[..., None]
+    f, n = flow_counts(k, years)
+    return f / n[..., None]
 
 
 def rates_at(k):
     """기준 연도의 확률: die, birth [지역,성,나이], flow [성,나이대,출발,도착]."""
     birth = np.zeros_like(next(iter(k.pop.values())))
-    birth[:, 1] = fertility(k)
+    birth[:, 1] = fertility(k)[:, None] * birth_curve(k)
     return mortality(k), birth, flow_rates(k)
 
 
@@ -118,7 +127,7 @@ GROUPS = len(MOVE_EDGE) - 1
 def balance(flow, want, rounds=60):
     """이동 인원 [출발, 도착]에 지역별 끌림 v를 곱하고 나눠 순이동을 want만큼 바꾼다.
 
-    들어오는 길은 v배, 나가는 길은 1/v배가 된다. 사람이 사라지거나 생기지 않고 이동만 바뀐다.
+    들어오는 길은 v배, 나가는 길은 1/v배가 된다. 사람이 사라지거나 생기지 않고 이동만 바뀐다. v를 돌려준다.
     """
     v = np.ones(len(flow))
     net = flow.sum(0) - flow.sum(1) + want
@@ -128,17 +137,16 @@ def balance(flow, want, rounds=60):
         target = np.where(net > 0, (net + root) / (2 * np.maximum(a, 1e-9)), 2 * b / np.maximum(root - net, 1e-9))
         v = np.sqrt(v * np.clip(target, 0.05, 20))
         v /= np.exp(np.log(v).mean())
-    return flow * v[None, :] / v[:, None]
+    return v
 
 
-def fit(k, years=3):
+def fit(k, years=1):
     """기준 연도까지의 자료로 엔진에 넣을 확률표를 만든다.
 
     1. 사망, 출산, 이동 통계로 확률을 만든다.
-    2. 최근 몇 해를 다시 예측해 보고 남은 차이를 고친다. 지역 사이의 차이는 이동을 조정해 맞추고,
+    2. 최근 years년을 다시 예측해 보고 남은 차이를 고친다. 지역 사이의 차이는 이동을 조정해 맞추고,
        전국 합계의 차이(국외 이동, 늦은 출생신고, 말소)는 나이별 등록·말소 확률로 둔다.
     """
-    from .engine import Rates
     die, birth, flow = rates_at(k)
     gap = base = prev = 0
     for y in range(k.year - years + 1, k.year + 1):
@@ -151,21 +159,21 @@ def fit(k, years=3):
     national = gap.sum(0) / np.maximum(base.sum(0), 1)
     regional = gap - base * national
     R = len(die)
-    move, dest = np.zeros((R, 2, AGES)), np.zeros((2 * GROUPS, R, R))
+    pull, push = np.ones((2 * GROUPS, R)), np.ones((2 * GROUPS, R))
+    count, people = flow_counts(k)
     alive = prev * (1 - die)
     for s in (0, 1):
         for g in range(GROUPS):
             m = MOVE_GROUP == g
-            n = alive[:, s][:, m].sum(1)
             band = FLOW_BAND[np.argmax(m)]
             want = regional[:, s][:, m].sum(1)
-            f = balance(flow[s, band] * n[:, None], want - want.mean())
-            out = f.sum(1)
-            move[:, s, m] = np.minimum(out / np.maximum(n, 1), 0.9)[:, None]
-            dest[s * GROUPS + g] = np.where(out[:, None] > 0, f / np.maximum(out, 1e-9)[:, None], 1 / R)
-    arrive = np.broadcast_to(np.clip(national, 0, 1), die.shape)
-    gone = np.broadcast_to(np.clip(-national, 0, 1), die.shape)
-    return Rates(die=die, gone=gone, arrive=arrive, move=move, birth=birth, dest=dest)
+            v = balance(flow[s, band] * alive[:, s][:, m].sum(1)[:, None], want - want.mean())
+            pull[s * GROUPS + g] = v
+            push[s * GROUPS + g] = 1 / (v * people[s, band])
+    first = [FLOW_BAND[np.argmax(MOVE_GROUP == g)] for g in range(GROUPS)]
+    return Model(die=die.reshape(R, -1), gone=np.clip(-national, 0, 1).reshape(-1), arrive=np.clip(national, 0, 1).reshape(-1),
+                 birth_level=fertility(k), birth_curve=birth_curve(k), flow=count.reshape(-1, R, R), pull=pull, push=push,
+                 band=first + [b + len(FLOW_EDGE) - 1 for b in first], group=GROUP_TABLE)
 
 
 GROUP_TABLE = np.concatenate([MOVE_GROUP, MOVE_GROUP + GROUPS]).astype(np.uint8)  # [성*101+나이]

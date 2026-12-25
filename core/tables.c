@@ -1,0 +1,64 @@
+// 확률표 만들기. 실험(파이썬)과 화면(브라우저)이 이 코드를 함께 써야 채점한 것과 보여 주는 것이 같다.
+// 곱셈-덧셈을 합치는 명령은 기계마다 끝자리가 달라서 컴파일할 때 끈다(-ffp-contract=off).
+#include "sim.h"
+
+static inline u32 fix(double p) {
+  if (!(p > 0)) return 0;
+  p *= 4294967296.0;
+  return p >= 4294967295.0 ? 4294967295u : (u32)(p + 0.5);
+}
+
+// 갈 곳 하나를 고르는 별칭표(Vose). 지역이 몇 개든 난수 하나로 고른다. w의 합은 total, tmp는 2*n칸.
+static void alias(const double *w, double total, u32 n, u32 *cut, u32 *other, double *q, u32 *stack) {
+  u32 small = 0, large = n;
+  for (u32 i = 0; i < n; i++) {
+    q[i] = total > 0 ? w[i] / total * n : 1;
+    other[i] = i;
+    cut[i] = 0xffffffffu;
+    if (q[i] < 1) stack[small++] = i; else stack[--large] = i;
+  }
+  while (small && large < n) {
+    u32 s = stack[--small], g = stack[large];
+    cut[s] = fix(q[s]);
+    other[s] = g;
+    q[g] -= 1 - q[s];
+    if (q[g] < 1) { large++; stack[small++] = g; }
+  }
+}
+
+static void cells(const Model *m, const Policy *p, u32 *die, u32 *left, u32 *arrive, u32 *birth) {
+  for (u32 r = 0; r < m->regions; r++) for (u32 w = 0; w < CELLS; w++) {
+    u32 i = r * CELLS + w;
+    double d = m->die[i], b = 0;
+    die[i] = fix(d);
+    left[i] = fix(d + (1 - d) * m->gone[w]);
+    arrive[i] = fix(m->arrive[w]);
+    if (w >= AGES) b = (double)m->birth_level[r] * m->birth_curve[w - AGES] * (p ? p->birth[r] : 1);
+    birth[i] = fix(b);
+  }
+}
+
+// 이사: 확률(출발->도착) = 이동 인원 x 도착지 끌림 a x 출발지 계수 c x 정책 배율.
+// 정책이 이사를 줄이면 그만큼 살던 곳에 남는다.
+void build_tables(const Model *m, const Policy *p, u32 *out[7], double *work) {
+  u32 R = m->regions;
+  double *w = work, *q = work + R;
+  u32 *stack = (u32 *)(work + 2 * R);
+  cells(m, p, out[0], out[1], out[2], out[4]);
+  for (u32 g = 0; g < m->groups; g++) for (u32 o = 0; o < R; o++) {
+    const u32 *f = m->flow + ((u64)m->band[g] * R + o) * R;
+    const float *a = m->pull + g * R;
+    double c = m->push[g * R + o], total = 0;
+    for (u32 d = 0; d < R; d++) {
+      w[d] = (double)f[d] * a[d] * c;
+      for (u32 k = 0; p && k < p->rules; k++) {
+        const Rule *z = &p->rule[k];
+        if (z->group[g] && z->from[o] && z->to[d]) w[d] *= z->factor;
+      }
+      total += w[d];
+    }
+    u32 row = (g * R + o) * R, prob = fix(total < 0.9 ? total : 0.9);
+    alias(w, total, R, out[5] + row, out[6] + row, q, stack);
+    for (u32 x = 0; x < CELLS; x++) if (m->group[x] == g) out[3][o * CELLS + x] = prob;
+  }
+}

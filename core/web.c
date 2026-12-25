@@ -18,6 +18,7 @@ u32 API(alloc)(u32 bytes) {
   top = end;
   return p;
 }
+void API(release)(u32 p) { top = p; }  // 다시 시작할 때 이전 실행의 자리를 되돌려 쓴다
 void API(setup)(u32 r, u32 s) { regions = r; seed = s; count = 0; }
 int API(add_chunk)(u32 index, u32 stride, u32 people, u32 extra, const u64 *cum, u32 year, int paired) {
   Chunk *c = &chunks[count];
@@ -49,3 +50,7 @@ void API(diff)(Diff *d) { *d = (Diff){0}; for (u32 k = 0; k < count; k++) sim_di
 u32 API(peek)(u32 k, u32 i, u32 world) { return k < count && i < chunks[k].n ? (world ? chunks[k].b : chunks[k].a)[i] : 0; }
 u32 API(size)(u32 k) { return k < count ? chunks[k].n : 0; }
 u32 API(mother)(u32 k, u32 i) { return i < chunks[k].n0 ? 0xffffffffu : chunks[k].mother[i - chunks[k].n0]; }
+void API(tables)(const Model *m, const Policy *p, u32 **out, double *work) { build_tables(m, p, out, work); }
+u32 API(trace)(u32 k, u32 i, u32 world_b, u32 start, u32 end, const unsigned char *group, const Rates *r, const u64 *cum, u32 *out) {
+  return sim_trace(&chunks[k], i, world_b, start, end, seed, regions, group, r, cum, out);
+}

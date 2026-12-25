@@ -46,3 +46,19 @@ int sim_step(Chunk *c, u32 year, u32 seed, u32 regions, const unsigned char *gro
              const Rates *ra, const Rates *rb, Tally *ta, Tally *tb);
 void sim_diff(const Chunk *c, Diff *d);
 u32 sim_draw(u32 seed, u32 key, u32 birth, u32 year, u32 event);
+
+// 기준 연도까지의 자료로 맞춘 모형(sim/model.py가 만든다)
+typedef struct {
+  u32 regions, groups;
+  const float *die;                       // [regions*CELLS]
+  const float *gone, *arrive;             // [CELLS] 말소, 새로 등록
+  const float *birth_level, *birth_curve;  // [regions], [AGES]
+  const u32 *flow;                        // [이동 표 묶음][출발][도착] 최근 이동 인원
+  const float *pull, *push;               // [groups][regions]
+  const unsigned char *band, *group;      // [groups] 이동 표 묶음 번호, [CELLS] 이사 묶음 번호
+} Model;
+typedef struct { const unsigned char *group, *from, *to; double factor; } Rule;
+typedef struct { const float *birth; u32 rules; const Rule *rule; } Policy;
+void build_tables(const Model *m, const Policy *p, u32 *out[7], double *work);
+u32 sim_trace(const Chunk *c, u32 i, u32 world_b, u32 start, u32 end, u32 seed, u32 regions,
+              const unsigned char *group, const Rates *r, const u64 *cum, u32 *out);
