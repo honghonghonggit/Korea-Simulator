@@ -1,6 +1,6 @@
 #include "sim.h"
 
-enum { EV_DIE, EV_MOVE, EV_DEST, EV_BIRTH, EV_SEX, EV_CHILD };
+enum { EV_DIE, EV_MOVE, EV_DEST, EV_BIRTH, EV_SEX, EV_CHILD, EV_ARRIVE };
 
 // 난수는 순서대로 뽑지 않고 (사람, 해, 사건)에서 바로 계산한다.
 // 그래서 스레드 수와 무관하게 결과가 같고, 정책을 바꿔도 관계없는 사람의 운은 그대로다.
@@ -27,23 +27,29 @@ void sim_init_chunk(Chunk *c, const u64 *cum, u32 regions, u32 year) {
   c->n = c->n0;
 }
 
-// 한 사람의 한 해. 아이가 태어나면 1을 돌려준다.
-static inline u32 live(u32 *ps, u32 key, u32 year, u32 seed, u32 regions, const unsigned char *age_group,
-                       const Rates *r, Tally *t) {
+enum { KID = 1, ARRIVAL = 2 };
+
+// 한 사람의 한 해. 이 사람 옆에 새로 생길 사람을 비트로 돌려준다(KID 아이, ARRIVAL 새로 등록된 또래).
+// 새로 등록된 사람은 이사 전 지역(*from)에 나타난다.
+static inline u32 live(u32 *ps, u32 key, u32 year, u32 seed, u32 regions, const unsigned char *group,
+                       const Rates *r, Tally *t, u32 *from) {
   u32 s = *ps;
   if (!(s & S_ALIVE)) return 0;
   u32 by = S_BIRTH(s), age = year - 1 - YEAR0 - by, reg = S_REGION(s), sex = S_SEX(s);
   if (age > AGES - 1) age = AGES - 1;
-  u32 cell = reg * CELLS + sex * AGES + age, kid = 0;
-  if (draw(seed, key, by, year, EV_DIE) < r->die[cell]) {
+  u32 who = sex * AGES + age, cell = reg * CELLS + who, made = 0;
+  u32 fate = draw(seed, key, by, year, EV_DIE);
+  if (fate < r->left[cell]) {
     *ps = s & ~S_ALIVE;
-    t->dead[reg]++;
+    (fate < r->die[cell] ? t->dead : t->gone)[reg]++;
     return 0;
   }
+  *from = reg;
   // 출산은 이사 전 지역의 출산율을 따르고, 아이는 이사한 뒤의 지역에 등록된다.
-  if (r->birth[cell]) kid = draw(seed, key, by, year, EV_BIRTH) < r->birth[cell];
+  if (r->birth[cell] && draw(seed, key, by, year, EV_BIRTH) < r->birth[cell]) made |= KID;
+  if (r->arrive[cell] && draw(seed, key, by, year, EV_ARRIVE) < r->arrive[cell]) made |= ARRIVAL;
   if (draw(seed, key, by, year, EV_MOVE) < r->move[cell]) {
-    u32 row = (age_group[age] * regions + reg) * regions;
+    u32 row = (group[who] * regions + reg) * regions;
     u64 w = (u64)draw(seed, key, by, year, EV_DEST) * regions;
     u32 j = (u32)(w >> 32);
     u32 to = (u32)w < r->alias_p[row + j] ? j : r->alias_j[row + j];
@@ -53,40 +59,48 @@ static inline u32 live(u32 *ps, u32 key, u32 year, u32 seed, u32 regions, const 
   }
   if (age < AGES - 1) age++;
   t->pop[reg * CELLS + sex * AGES + age]++;
-  return kid;
+  return made;
+}
+
+static inline void place(u32 *slot, u32 base, u32 reg, u32 age, Tally *t) {
+  *slot = base | reg << 9 | S_ALIVE | S_BORN;
+  t->pop[reg * CELLS + S_SEX(base) * AGES + (age < AGES - 1 ? age : AGES - 1)]++;
 }
 
 // 1년을 진행한다. 자리가 모자라면 0이 아닌 값을 돌려준다.
-int sim_step(Chunk *c, u32 year, u32 seed, u32 regions, u32 groups, const unsigned char *age_group,
+int sim_step(Chunk *c, u32 year, u32 seed, u32 regions, const unsigned char *group,
              const Rates *ra, const Rates *rb, Tally *ta, Tally *tb) {
-  (void)groups;
   u32 n = c->n, m = n;
   for (u32 i = 0; i < n; i++) {
-    u32 key = i < c->n0 ? c->first + c->stride * i : c->key[i - c->n0];
-    u32 ka = live(&c->a[i], key, year, seed, regions, age_group, ra, ta);
-    u32 kb = c->b ? live(&c->b[i], key, year, seed, regions, age_group, rb, tb) : 0;
+    u32 key = i < c->n0 ? c->first + c->stride * i : c->key[i - c->n0], fa = 0, fb = 0;
+    u32 ka = live(&c->a[i], key, year, seed, regions, group, ra, ta, &fa);
+    u32 kb = c->b ? live(&c->b[i], key, year, seed, regions, group, rb, tb, &fb) : 0;
     if (!(ka | kb)) continue;
+    if (m + 2 > c->cap) return 1;
+    u32 mine = c->a[i] | (c->b ? c->b[i] : 0), by = S_BIRTH(mine);
     // 같은 엄마가 같은 해에 낳은 아이는 두 세계에서 같은 사람이다. 한쪽에서만 태어나면 그쪽에만 존재한다.
-    if (m == c->cap) return 1;
-    u32 mb = S_BIRTH(c->a[i] | (c->b ? c->b[i] : 0));
-    u32 k = draw(seed, key, mb, year, EV_CHILD);
-    u32 sex = draw(seed, k, year - YEAR0, year, EV_SEX) >= 2201170739u;  // 남아 비율 0.5125
-    u32 base = (year - YEAR0) | sex << 8;
-    c->key[m - c->n0] = k;
-    c->mother[m - c->n0] = i;
-    c->a[m] = base;
-    if (c->b) c->b[m] = base;
-    if (ka) {
-      u32 r = S_REGION(c->a[i]);
-      c->a[m] |= r << 9 | S_ALIVE | S_BORN;
-      ta->born[r]++; ta->pop[r * CELLS + sex * AGES]++;
+    for (u32 kind = KID; kind <= ARRIVAL; kind++) {
+      if (!((ka | kb) & kind)) continue;
+      u32 born = kind == KID ? year - YEAR0 : by, age = year - YEAR0 - born;
+      u32 k = draw(seed, key, by, year, EV_CHILD) ^ (kind == KID ? 0 : 0x5bd1e995u);
+      u32 sex = kind == KID ? draw(seed, k, born, year, EV_SEX) >= 2201170739u : S_SEX(mine);  // 남아 비율 0.5125
+      u32 base = born | sex << 8;
+      c->key[m - c->n0] = k;
+      c->mother[m - c->n0] = i | (kind == KID ? 0 : 1u << 31);
+      c->a[m] = base;
+      if (c->b) c->b[m] = base;
+      if (ka & kind) {
+        u32 r = kind == KID ? S_REGION(c->a[i]) : fa;
+        (kind == KID ? ta->born : ta->arrived)[r]++;
+        place(&c->a[m], base, r, age, ta);
+      }
+      if (kb & kind) {
+        u32 r = kind == KID ? S_REGION(c->b[i]) : fb;
+        (kind == KID ? tb->born : tb->arrived)[r]++;
+        place(&c->b[m], base, r, age, tb);
+      }
+      m++;
     }
-    if (kb) {
-      u32 r = S_REGION(c->b[i]);
-      c->b[m] |= r << 9 | S_ALIVE | S_BORN;
-      tb->born[r]++; tb->pop[r * CELLS + sex * AGES]++;
-    }
-    m++;
   }
   c->n = m;
   return 0;

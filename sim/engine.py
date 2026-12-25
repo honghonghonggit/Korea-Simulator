@@ -8,11 +8,12 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 AGES, SEXES = 101, 2
+EXTRA = 6  # 지역별로 세는 것: Year의 pop 다음 항목들
 subprocess.run(["make", "-s", "sim/_core.so"], cwd=ROOT, check=True)
 _lib = ct.CDLL(str(ROOT / "sim/_core.so"))
 _P = ct.c_void_p
 _lib.w_new.restype = _P
-_lib.w_new.argtypes = [_P, ct.c_uint32, ct.c_uint32, ct.c_uint32, ct.c_uint32, ct.c_int, ct.c_double]
+_lib.w_new.argtypes = [_P, ct.c_uint32, ct.c_uint32, ct.c_uint32, ct.c_int, ct.c_double]
 _lib.w_step.argtypes = [_P] * 5
 _lib.w_free.argtypes = _lib.w_hash.argtypes = _lib.w_count.argtypes = [_P]
 _lib.w_diff.argtypes = [_P, _P]
@@ -47,18 +48,23 @@ def alias_tables(prob):
 
 @dataclass
 class Rates:
-    """die, move, birth: [지역, 성, 나이]. dest: [나이 묶음, 출발, 도착] (행의 합 1)."""
+    """die(사망), gone(말소), arrive(새로 등록), move, birth: [지역, 성, 전년 말 나이].
+
+    dest: [이사 묶음, 출발, 도착] (행의 합 1). 묶음 번호는 성*101+나이로 찾는 표로 따로 준다.
+    """
     die: np.ndarray
+    gone: np.ndarray
+    arrive: np.ndarray
     move: np.ndarray
     birth: np.ndarray
     dest: np.ndarray
 
     def packed(self):
         if not hasattr(self, "_t"):
-            arrays = [np.ascontiguousarray(to_u32(x)) for x in (self.die, self.move, self.birth)]
+            arrays = [np.ascontiguousarray(to_u32(x)) for x in (self.die, self.die + (1 - self.die) * self.gone, self.arrive, self.move, self.birth)]
             arrays += [np.ascontiguousarray(x) for x in alias_tables(self.dest)]
             self._t = arrays
-            self._ptr = (_P * 5)(*[x.ctypes.data for x in arrays])
+            self._ptr = (_P * 7)(*[x.ctypes.data for x in arrays])
         return self._ptr
 
 
@@ -69,23 +75,25 @@ class Year:
     dead: np.ndarray
     moved_in: np.ndarray
     moved_out: np.ndarray
+    arrived: np.ndarray
+    gone: np.ndarray
 
 
 class World:
-    def __init__(self, pop, year, age_group, seed=1, paired=False, grow=0.5):
+    def __init__(self, pop, year, group_table, seed=1, paired=False, grow=0.5):
         self.R = pop.shape[0]
-        self.groups = np.ascontiguousarray(age_group, dtype=np.uint8)
+        self.groups = np.ascontiguousarray(group_table, dtype=np.uint8)
         self.paired = paired
         cum = np.cumsum(pop.reshape(-1).astype(np.uint64))
-        self._w = _lib.w_new(cum.ctypes.data, self.R, int(self.groups.max()) + 1, year, seed, paired, grow)
+        self._w = _lib.w_new(cum.ctypes.data, self.R, year, seed, paired, grow)
 
     def step(self, a, b=None):
         cells = self.R * SEXES * AGES
-        size = cells + 4 * self.R
+        size = cells + EXTRA * self.R
         out = np.zeros(size * (2 if self.paired else 1), np.uint32)
         if _lib.w_step(self._w, self.groups.ctypes.data, a.packed(), b.packed() if self.paired else None, out.ctypes.data):
             raise MemoryError("신생아 자리가 모자란다. grow를 키운다.")
-        res = [Year(o[:cells].reshape(self.R, SEXES, AGES), *o[cells:].reshape(4, self.R))
+        res = [Year(o[:cells].reshape(self.R, SEXES, AGES), *o[cells:].reshape(EXTRA, self.R))
                for o in out.reshape(-1, size)]
         return res if self.paired else res[0]
 

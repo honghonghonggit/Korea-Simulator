@@ -31,17 +31,17 @@ int API(add_chunk)(u32 index, u32 stride, u32 people, u32 extra, const u64 *cum,
   count++;
   return 0;
 }
-// ra, rb: 다섯 표의 주소. out: 세계마다 pop, born, dead, in, out을 이어 붙인 자리
-int API(step)(u32 year, const unsigned char *age_group, const Rates *ra, const Rates *rb, u32 *out) {
-  u32 len = regions * CELLS + 4 * regions;
+// ra, rb: 일곱 표의 주소. out: 세계마다 pop, born, dead, in, out, arrived, gone을 이어 붙인 자리
+int API(step)(u32 year, const unsigned char *group, const Rates *ra, const Rates *rb, u32 *out) {
+  u32 len = regions * CELLS + EXTRA * regions;
   for (u32 i = 0; i < len * 2; i++) out[i] = 0;
   Tally t[2];
   for (u32 k = 0; k < 2; k++) {
     u32 *p = out + k * len, *q = p + regions * CELLS;
-    t[k] = (Tally){p, q, q + regions, q + 2 * regions, q + 3 * regions};
+    t[k] = (Tally){p, q, q + regions, q + 2 * regions, q + 3 * regions, q + 4 * regions, q + 5 * regions};
   }
   for (u32 k = 0; k < count; k++)
-    if (sim_step(&chunks[k], year, seed, regions, 0, age_group, ra, rb, &t[0], &t[1])) return 1;
+    if (sim_step(&chunks[k], year, seed, regions, group, ra, rb, &t[0], &t[1])) return 1;
   return 0;
 }
 void API(diff)(Diff *d) { *d = (Diff){0}; for (u32 k = 0; k < count; k++) sim_diff(&chunks[k], d); }

@@ -18,29 +18,31 @@ typedef uint64_t u64;
 // 한 해의 확률표. 확률 p는 p*2^32로 저장한다(실수 연산이 없어 어느 기계에서나 결과가 같다).
 // 각 표의 크기는 regions*CELLS, 색인은 region*CELLS + sex*AGES + age(전년 말 나이).
 typedef struct {
-  const u32 *die, *move, *birth;
-  const u32 *alias_p, *alias_j;  // [group][from][to], 이동할 곳을 고르는 별칭표
+  const u32 *die, *left;      // left는 사망+말소를 합친 확률(한 난수로 둘을 가른다)
+  const u32 *arrive, *move, *birth;
+  const u32 *alias_p, *alias_j;  // [이사 묶음][출발][도착], 이동할 곳을 고르는 별칭표
 } Rates;
 
 typedef struct {
   u32 n0, n, cap;   // 처음 인원, 현재 인원, 최대 인원
   u32 first, stride;  // 전국 번호 = first + stride*칸. 번호를 건너뛰며 나눠야 묶음마다 나이와 지역이 고르게 섞인다
   u32 *a, *b;       // 기준 세계와 바꾼 세계의 상태(같은 칸은 같은 사람). b가 0이면 한 세계만 돈다
-  u32 *mother;      // n0번째부터: 이 묶음 안에서 엄마의 칸
+  u32 *mother;      // n0번째부터: 이 묶음 안에서 엄마의 칸. 새로 등록된 사람은 최상위 비트를 켠다
   u32 *key;         // n0번째부터: 난수 열쇠
 } Chunk;
 
 typedef struct {
   u32 *pop;                   // [regions*CELLS] 연말 인구
-  u32 *born, *dead, *in, *out;  // [regions]
+  u32 *born, *dead, *in, *out, *arrived, *gone;  // [regions]
 } Tally;
+#define EXTRA 6
 
 typedef struct {
   u32 other_region, only_a, only_b, alive_differs;
 } Diff;
 
 void sim_init_chunk(Chunk *c, const u64 *cum, u32 regions, u32 year);
-int sim_step(Chunk *c, u32 year, u32 seed, u32 regions, u32 groups, const unsigned char *age_group,
+int sim_step(Chunk *c, u32 year, u32 seed, u32 regions, const unsigned char *group,
              const Rates *ra, const Rates *rb, Tally *ta, Tally *tb);
 void sim_diff(const Chunk *c, Diff *d);
 u32 sim_draw(u32 seed, u32 key, u32 birth, u32 year, u32 event);

@@ -5,12 +5,12 @@
 #include "sim.h"
 #define CHUNKS 64  // 스레드 수와 상관없이 고정해야 결과가 같다
 
-typedef struct { u32 regions, groups, seed, year; int paired; Chunk c[CHUNKS]; } World;
+typedef struct { u32 regions, seed, year; int paired; Chunk c[CHUNKS]; } World;
 
-World *w_new(const u64 *cum, u32 regions, u32 groups, u32 year, u32 seed, int paired, double grow) {
+World *w_new(const u64 *cum, u32 regions, u32 year, u32 seed, int paired, double grow) {
   World *w = calloc(1, sizeof *w);
   u64 n = cum[regions * CELLS - 1];
-  w->regions = regions; w->groups = groups; w->seed = seed; w->year = year; w->paired = paired;
+  w->regions = regions; w->seed = seed; w->year = year; w->paired = paired;
   #pragma omp parallel for schedule(dynamic)
   for (int k = 0; k < CHUNKS; k++) {
     Chunk *c = &w->c[k];
@@ -27,11 +27,11 @@ void w_free(World *w) {
   for (int k = 0; k < CHUNKS; k++) { free(w->c[k].a); free(w->c[k].b); free(w->c[k].mother); free(w->c[k].key); }
   free(w);
 }
-// out[세계]: pop[regions*CELLS], born, dead, in, out 순서로 이어 붙인 배열
-int w_step(World *w, const unsigned char *age_group, const u32 *const *ra, const u32 *const *rb, u32 *out) {
-  u32 R = w->regions, len = R * CELLS + 4 * R, worlds = w->paired ? 2 : 1, bad = 0;
-  Rates A = {ra[0], ra[1], ra[2], ra[3], ra[4]}, B = A;
-  if (w->paired) B = (Rates){rb[0], rb[1], rb[2], rb[3], rb[4]};
+// out[세계]: pop[regions*CELLS], born, dead, in, out, arrived, gone 순서로 이어 붙인 배열
+int w_step(World *w, const unsigned char *group, const u32 *const *ra, const u32 *const *rb, u32 *out) {
+  u32 R = w->regions, len = R * CELLS + EXTRA * R, worlds = w->paired ? 2 : 1, bad = 0;
+  Rates A = {ra[0], ra[1], ra[2], ra[3], ra[4], ra[5], ra[6]}, B = A;
+  if (w->paired) B = (Rates){rb[0], rb[1], rb[2], rb[3], rb[4], rb[5], rb[6]};
   memset(out, 0, 4ul * len * worlds);
   w->year++;
   #pragma omp parallel reduction(| : bad)
@@ -40,10 +40,10 @@ int w_step(World *w, const unsigned char *age_group, const u32 *const *ra, const
     Tally t[2];
     for (int k = 0; k < 2; k++) {
       u32 *p = buf + (u64)k * len, *q = p + R * CELLS;
-      t[k] = (Tally){p, q, q + R, q + 2 * R, q + 3 * R};
+      t[k] = (Tally){p, q, q + R, q + 2 * R, q + 3 * R, q + 4 * R, q + 5 * R};
     }
     #pragma omp for schedule(dynamic)
-    for (int k = 0; k < CHUNKS; k++) bad |= sim_step(&w->c[k], w->year, w->seed, R, w->groups, age_group, &A, &B, &t[0], &t[1]);
+    for (int k = 0; k < CHUNKS; k++) bad |= sim_step(&w->c[k], w->year, w->seed, R, group, &A, &B, &t[0], &t[1]);
     #pragma omp critical
     for (u64 i = 0; i < (u64)len * worlds; i++) out[i] += buf[i];
     free(buf);
