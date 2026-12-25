@@ -1,0 +1,46 @@
+// 한 명을 32비트 하나로 담는다. 5,170만 명이 약 200MB라 브라우저 탭에 들어간다.
+#pragma once
+#include <stdint.h>
+typedef uint32_t u32;
+typedef uint64_t u64;
+
+#define AGES 101          // 0~99세, 100세 이상
+#define YEAR0 1900        // 출생연도는 1900년부터 8비트
+#define CELLS (2 * AGES)  // 성별 x 나이
+
+#define S_BIRTH(s) ((s) & 255u)
+#define S_SEX(s) ((s) >> 8 & 1u)  // 0 남, 1 여
+#define S_REGION(s) ((s) >> 9 & 1023u)
+#define S_ALIVE (1u << 19)
+#define S_BORN (1u << 20)  // 이 세계에 태어난 적이 있다
+#define S_REGION_MASK (1023u << 9)
+
+// 한 해의 확률표. 확률 p는 p*2^32로 저장한다(실수 연산이 없어 어느 기계에서나 결과가 같다).
+// 각 표의 크기는 regions*CELLS, 색인은 region*CELLS + sex*AGES + age(전년 말 나이).
+typedef struct {
+  const u32 *die, *move, *birth;
+  const u32 *alias_p, *alias_j;  // [group][from][to], 이동할 곳을 고르는 별칭표
+} Rates;
+
+typedef struct {
+  u32 n0, n, cap;   // 처음 인원, 현재 인원, 최대 인원
+  u32 first, stride;  // 전국 번호 = first + stride*칸. 번호를 건너뛰며 나눠야 묶음마다 나이와 지역이 고르게 섞인다
+  u32 *a, *b;       // 기준 세계와 바꾼 세계의 상태(같은 칸은 같은 사람). b가 0이면 한 세계만 돈다
+  u32 *mother;      // n0번째부터: 이 묶음 안에서 엄마의 칸
+  u32 *key;         // n0번째부터: 난수 열쇠
+} Chunk;
+
+typedef struct {
+  u32 *pop;                   // [regions*CELLS] 연말 인구
+  u32 *born, *dead, *in, *out;  // [regions]
+} Tally;
+
+typedef struct {
+  u32 other_region, only_a, only_b, alive_differs;
+} Diff;
+
+void sim_init_chunk(Chunk *c, const u64 *cum, u32 regions, u32 year);
+int sim_step(Chunk *c, u32 year, u32 seed, u32 regions, u32 groups, const unsigned char *age_group,
+             const Rates *ra, const Rates *rb, Tally *ta, Tally *tb);
+void sim_diff(const Chunk *c, Diff *d);
+u32 sim_draw(u32 seed, u32 key, u32 birth, u32 year, u32 event);
