@@ -47,6 +47,9 @@ nav button[aria-selected=true] { background: var(--ink); color: #fff; }
 input[type=range] { appearance: none; -webkit-appearance: none; width: 100%; height: 26px; margin: 0; background: linear-gradient(to right, var(--t, var(--b)) var(--p, 0%), #dfe4ec var(--p, 0%)) center / 100% 6px no-repeat; border-radius: 9px; cursor: pointer; }
 input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff; border: 5px solid var(--t, var(--b)); box-shadow: 0 1px 4px #0003; }
 input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 50%; background: #fff; border: 5px solid var(--t, var(--b)); }
+.goal { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+#goal { width: 100%; border: 0; border-radius: 12px; padding: 10px 14px; background: var(--ink); color: #fff; font-weight: 700; } #goal:disabled { opacity: .55; cursor: default; }
+#goalText { margin: 10px 0 0; font-size: 14.5px; } #goalText b { color: var(--b-ink); font-weight: 800; }
 .hint { color: var(--sub); font-size: 13px; margin: 2px 0 0; }
 .yearline { color: var(--sub); } .yearline strong { font-size: 22px; color: var(--ink); font-weight: 800; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 6px 0 12px; }
@@ -77,7 +80,7 @@ svg text.strong { fill: var(--ink); font-weight: 700; }
 @media (max-width: 980px) {
   header, .note { padding-left: 16px; padding-right: 16px; }
   #future { display: flex; flex-direction: column; height: auto; padding: 0 12px 84px; }
-  .map { height: 112vw; max-height: 760px; } #korea { padding-top: 96px; }
+  .map { height: 124vw; max-height: 800px; } #korea { padding-top: 142px; }
   .side { overflow: visible; }
   .time { position: fixed; inset: auto 8px 8px; box-shadow: 0 4px 22px #0003; z-index: 5; padding: 7px 12px; } #status { min-width: 0; font-size: 12px; white-space: normal; max-width: 105px; }
   #score { grid-template-columns: minmax(0, 1fr); padding: 0 12px 10px; }

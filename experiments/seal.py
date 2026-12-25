@@ -1,6 +1,7 @@
 """봉인한 예측. 아직 발표되지 않은 연말 인구를 먼저 적어 두고, 발표되면 채점한다.
 
 파일 이름에 만든 날짜를 넣고, 한번 커밋한 파일은 고치지 않는다. 모형은 2025년까지의 자료만 쓴다.
+모형을 고쳐 같은 날 다시 봉인할 때는 뒤에 붙일 이름을 준다(python experiments/seal.py v2). 둘 다 채점한다.
 """
 import datetime
 import sys
@@ -12,7 +13,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "experiments"))
-from backtest import MODEL_YEARS, panel  # noqa: E402
+from backtest import panel  # noqa: E402
 from sim import model  # noqa: E402
 from sim.engine import World  # noqa: E402
 
@@ -20,15 +21,16 @@ BASE, SEEDS, YEARS = 2025, 5, 5
 
 
 def main():
-    path = ROOT / f"results/sealed/{datetime.date.today()}.csv"
+    path = ROOT / f"results/sealed/{datetime.date.today()}{'-' + sys.argv[1] if sys.argv[1:] else ''}.csv"
     if path.exists():
         sys.exit(f"{path.name}은 이미 봉인했다")
-    t = model.fit(panel.until(BASE), MODEL_YEARS).tables()
+    m = model.fit(panel.until(BASE), YEARS)
+    tables = [m.tables(year=h) for h in range(YEARS)]
     total = np.zeros((YEARS, len(panel.regions)))
     for s in range(SEEDS):
         w = World(panel.pop[BASE].astype(np.uint32), BASE, model.GROUP_TABLE, seed=s + 1)
         for h in range(YEARS):
-            total[h] += w.step(t).pop.sum((1, 2)) / SEEDS
+            total[h] += w.step(tables[h]).pop.sum((1, 2)) / SEEDS
     width = half_widths()
     size = np.digitize(panel.pop[BASE].sum((1, 2)), [50_000, 300_000])
     rows = []

@@ -23,6 +23,7 @@
       <div class="seg" id="metric" role="radiogroup" aria-label="지도에 볼 것">
         <button role="radio" data-m="change" aria-checked="true">인구 변화</button>
         <button role="radio" data-m="old" aria-checked="false">65세 이상 비율</button>
+        <button role="radio" data-m="alone" aria-checked="false">배우자 없는 노인</button>
         <button role="radio" data-m="effect" aria-checked="false">바꾼 효과</button>
       </div>
       <div id="legend"></div>
@@ -37,11 +38,15 @@
       <div class="presets" id="presets"></div>
       <label for="birth"><span>아이를 낳는 비율</span><output id="birthOut"></output></label>
       <input type="range" id="birth" min="50" max="250" step="5">
-      <label for="young"><span>청년(18~39세)이 수도권으로 떠나는 이사</span><output id="youngOut"></output></label>
+      <label for="young"><span>청년과 어린아이 둔 가족이 수도권으로 떠나는 이사</span><output id="youngOut"></output></label>
       <input type="range" id="young" min="0" max="200" step="5">
       <label for="pull"><span><b id="pullName"></b><span id="pullRo"></span> 들어오는 이사</span><output id="pullOut"></output></label>
-      <input type="range" id="pull" min="50" max="300" step="10">
+      <input type="range" id="pull" min="50" max="300" step="1">
       <p class="hint">지도에서 지역을 누르면 바뀝니다.</p>
+      <div class="goal">
+        <button id="goal"></button>
+        <p id="goalText" aria-live="polite" hidden></p>
+      </div>
     </div>
 
     <div class="card result" aria-live="polite">
@@ -99,7 +104,7 @@
     <table id="cover"></table>
   </section>
 </main>
-<p class="note">통계에 맞춰 만든 가상의 사람들입니다. 실존 인물의 정보는 쓰지 않습니다. 미래의 출산율과 이동은 2025년 수준이 이어진다고 가정합니다. 그래서 신안군처럼 2025년에 갑자기 늘어난 곳은 계속 느는 것으로 나옵니다. 자료: 행정안전부, 국가데이터처, SGIS 경계(vuski/admdongkor 가공, CC BY 4.0)</p>
+<p class="note">통계에 맞춰 만든 가상의 사람들입니다. 실존 인물의 정보는 쓰지 않습니다. 부부와 부모 자녀 관계는 인구총조사 비율에 맞춰 이은 추정입니다. 출산율은 2025년 수준이 이어지고, 이사는 최근 1년의 흐름에서 최근 3년의 흐름으로 서서히 돌아간다고 가정합니다. 자료: 행정안전부, 국가데이터처, SGIS 경계(vuski/admdongkor 가공, CC BY 4.0)</p>
 <script type="module" src="app.js"></script>
 </body>
 </html>

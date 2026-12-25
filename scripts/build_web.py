@@ -8,12 +8,13 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from experiments.backtest import MODEL_YEARS, SCORED, panel  # noqa: E402
+from experiments.backtest import SCORED, panel  # noqa: E402
+from experiments.family import world  # noqa: E402
 from experiments.seal import half_widths  # noqa: E402
-from sim import model  # noqa: E402
-from sim.engine import TYPES  # noqa: E402
+from sim import family, model  # noqa: E402
+from sim.engine import FAMILY, TYPES  # noqa: E402
 
-BASE = 2025
+BASE, YEARS = 2025, 25
 OUT = ROOT / "web/data"
 
 
@@ -48,11 +49,12 @@ def area(r):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    m = model.fit(panel.until(BASE), MODEL_YEARS)
+    k, f, start = world(BASE)
+    m = family.settle(model.fit(k, YEARS), k, f)
     pop = panel.pop[BASE]
     parts, table, at = [], {}, 0
     # 처음 인구는 누적 인원(64비트)으로, 나머지는 core/sim.h의 Model 배열 그대로 싣는다.
-    arrays = {"cum": np.cumsum(pop.reshape(-1).astype(np.uint64)), **{n: getattr(m, n) for n in TYPES}}
+    arrays = {"cum": np.cumsum(pop.reshape(-1).astype(np.uint64)), **{n: getattr(m, n) for n in TYPES}, **{n: getattr(f, n) for n in FAMILY}}
     arrays["pop"] = pop.reshape(-1).astype(np.uint32)
     del arrays["cum"]  # pop에서 바로 구할 수 있어 싣지 않는다
     assert arrays["flow"].max() < 65536
@@ -76,8 +78,9 @@ def main():
     cover = iv.groupby("level")[["n", "inside"]].sum()
     hw = half_widths()
     meta = {
-        "base": BASE, "R": len(panel.regions), "G": len(m.band), "arrays": table,
+        "base": BASE, "R": len(panel.regions), "G": m.G, "Y": m.Y, "arrays": table,
         "regions": panel.regions, "paths": paths, "centers": centers, "mapWidth": width, "scored": SCORED.tolist(),
+        "alone": start.elders().tolist(),
         "ageEdge": model.MOVE_EDGE.tolist(),
         "history": {str(y): panel.pop[y].sum((1, 2)).astype(int).tolist() for y in range(2010, BASE + 1)},
         "past": {t: [p.get(r) for r in panel.regions] for t, p in past.items()},

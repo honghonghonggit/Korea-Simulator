@@ -1,7 +1,9 @@
 """과거 채점. 기준 연도까지의 자료만 주고 그 뒤를 예측시켜 실제 주민등록 인구와 비교한다.
 
-모든 방법이 같은 기준 연도, 같은 자료, 같은 시군구를 쓴다. 모형의 '최근 몇 해를 볼지'와 코호트 변화율의
-'최근 몇 해를 볼지'는 2019년까지의 결과만 보고 정했고(--tune), 그 뒤 연도의 채점에는 손대지 않았다.
+모든 방법이 같은 기준 연도, 같은 자료, 같은 시군구를 쓴다. 모형의 설정(sim/model.py의 FADE, SHARE, STEADY)은
+2019년까지의 결과만 보고 정했다(--tune). 반반 섞기가 뚜렷이 나았고, 나머지 둘은 0.02%p 안에서 비슷해 급증이
+서서히 잦아드는 값을 골랐다. 코호트 변화율은 --tune에서 2년과 5년이 비슷했고, 채점 구간의 평균 오차가 더 작은
+(비교 상대에게 유리한) 5년을 쓴다.
 세종시는 2012년에 새로 생겨 과거 자료가 이어지지 않으므로 채점에서 뺀다.
 """
 import sys
@@ -17,7 +19,7 @@ from sim.data import Panel  # noqa: E402
 from sim.engine import World  # noqa: E402
 
 FIRST, LAST = 2014, 2025
-MODEL_YEARS, CCR_YEARS, TREND_YEARS = 1, 5, 1
+CCR_YEARS, TREND_YEARS = 5, 1
 panel = Panel()
 SCORED = np.array([r != "세종특별자치시" for r in panel.regions])
 
@@ -35,40 +37,27 @@ def trend(k, h, n=TREND_YEARS):
 
 def ccr(k, h, n=CCR_YEARS):
     """코호트 변화율법. 작년 a세가 올해 a+1세로 이어진 비율을 그대로 되풀이한다. 시군구 추계에서 널리 쓰는 간단한 방법이다."""
-    ys = range(k.year - n + 1, k.year + 1)
-    after, before = sum(k.pop[y] for y in ys), sum(k.pop[y - 1] for y in ys)
-    c = np.zeros_like(after)
-    c[:, :, 1:-1] = after[:, :, 1:-1] / np.maximum(before[:, :, :-2], 1)
-    c[:, :, -1] = after[:, :, -1] / np.maximum(before[:, :, -2:].sum(-1), 1)
-    women = lambda p: p[:, 1, 24:45].sum(1)
-    baby = after[:, :, 0] / np.maximum(women(before), 1)[:, None]
+    c, baby = model.change_rates(k, n)
     p, out = k.pop[k.year], []
     for _ in range(h):
-        q = np.zeros_like(p)
-        q[:, :, 1:-1] = p[:, :, :-2] * c[:, :, 1:-1]
-        q[:, :, -1] = p[:, :, -2:].sum(-1) * c[:, :, -1]
-        q[:, :, 0] = women(p)[:, None] * baby
-        p = q
+        p = model.change(p, c, baby)
         out.append(p)
     return out
 
 
-def cells(k, h, n=MODEL_YEARS):
-    r, p, out = model.fit(k, n).rates(), k.pop[k.year], []
-    for _ in range(h):
-        p = expected.step(p, r)
-        out.append(p)
-    return out
+def ccr_national(k, h):
+    """코호트 변화율법의 전국 성·나이별 합계만 이 모형의 값으로 맞춘 것. 지역 사이 나눔만 견줄 때 본다."""
+    return [x * p.sum(0) / np.maximum(x.sum(0), 1e-9) for x, p in zip(ccr(k, h), model.forecast(k, h)[0])]
 
 
 def people(k, h, seed=1):
-    """이 프로젝트의 엔진으로 전 국민을 한 명씩 돌린다."""
-    r = model.fit(k, MODEL_YEARS).tables()
+    """이 프로젝트의 엔진으로 전 국민을 한 명씩 돌린다. 가족 자료는 2015년부터 5년마다 있어 여기서는 가족 없이 돌린다(family.py가 따로 확인)."""
+    m = model.fit(k, h)
     w = World(k.pop[k.year].astype(np.uint32), k.year, model.GROUP_TABLE, seed=seed)
-    return [w.step(r).pop.astype(float) for _ in range(h)]
+    return [w.step(m.tables(year=y)).pop.astype(float) for y in range(h)]
 
 
-METHODS = {"변화 없음": same, "최근 추세": trend, "코호트 변화율": ccr, "한 명씩": people}
+METHODS = {"변화 없음": same, "최근 추세": trend, "코호트 변화율": ccr, "코호트 변화율(전국 합계 맞춤)": ccr_national, "한 명씩": people}
 
 
 def grade(p, actual):
@@ -81,16 +70,15 @@ def grade(p, actual):
 
 def tune():
     rows = []
-    for t in range(FIRST, 2019):
+    for t in range(2012, 2019):
         k = panel.until(t)
-        for n in (1, 2, 3, 4) if t == 2014 else (1, 2, 3, 4, 5):
-            for name, f in (("모형", cells), ("코호트 변화율", ccr), ("최근 추세", trend)):
-                for h, p in enumerate(f(k, 2019 - t, n), 1):
-                    rows.append({"방법": name, "본 햇수": n, "기준": t, "h": h, **grade(p, panel.pop[t + h])})
-    d = pd.DataFrame(rows)
-    d = d[(d["본 햇수"] <= 4) | (d["기준"] > 2014)]
-    common = d[(d["기준"] > 2014)]
-    print(common.groupby(["방법", "본 햇수"])[["mape", "median", "age_cells"]].mean().round(3).to_string())
+        tries = [("모형", (f, s, n), lambda h, f=f, s=s, n=n: model.forecast(k, h, f, s, n)[0])
+                 for f in (0.7, 0.85, 1.0) for s in (0, 0.5, 1) for n in (2, 3)]
+        tries += [("코호트 변화율", n, lambda h, n=n: ccr(k, h, n)) for n in (1, 2, 3, 4)] + [("코호트 변화율", 5, lambda h: ccr(k, h, min(5, t - 2008)))]
+        for name, setting, f in tries:
+            for h, p in enumerate(f(2019 - t), 1):
+                rows.append({"방법": name, "설정": str(setting), "기준": t, "h": h, **grade(p, panel.pop[t + h])})
+    print(pd.DataFrame(rows).groupby(["방법", "설정"])[["mape", "median", "age_cells"]].mean().round(3).to_string())
 
 
 def known_rates(t, h):

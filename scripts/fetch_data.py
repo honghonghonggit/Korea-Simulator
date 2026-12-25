@@ -75,7 +75,8 @@ def kosis(table, files, name):
 def main():
     for y in range(2008, 2027):
         save(RAW / f"pop/{y}.csv", lambda: population(y))
-    for folder, table, code, years in (("dth", "DT_1B80A18", "Y", range(2008, 2026)), ("mig", "DT_1B26001", "M", range(2015, 2026))):
+    for folder, table, code, years in (("dth", "DT_1B80A18", "Y", range(2008, 2026)), ("mig", "DT_1B26001", "M", range(2015, 2026)),
+                                       ("house", "DT_1JC1517", "Y", (2015, 2020, 2025))):
         need = [y for y in years if not (RAW / f"{folder}/{y}.zip").exists()]
         files = kosis_files(table) if need else {}
         for y in need:
