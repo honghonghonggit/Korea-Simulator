@@ -45,10 +45,13 @@ static inline u32 youngest(const Chunk *c, const u32 *s, u32 w, u32 now) {
   return 0;
 }
 
-// 이 사람의 이사를 누가 정하나. 함께 사는 가족(부부와 미성년 자녀)은 한 사람의 난수와 확률로 함께 움직인다.
+// 이 사람의 이사를 누가 정하나. 함께 사는 가족(부부와 미성년 자녀)은 같은 확률과 같은 난수로 함께 움직인다.
 // 아이가 있으면 막내가 정한다: 아이의 이사율은 통계에 그대로 있고, 그 이사는 곧 아이를 둔 가족의 이사이기 때문이다.
-static inline u32 leader(const Chunk *c, const u32 *s, u32 i, u32 now) {
+// 난수는 집안의 여성(*home) 것을 쓴다. 막내의 것을 쓰면 정책으로 아이가 하나 더 생긴 집의 운이 통째로 바뀌어,
+// 확률은 거의 그대로인데도 온 가족이 다른 곳에 살게 된다.
+static inline u32 leader(const Chunk *c, const u32 *s, u32 i, u32 now, u32 *home) {
   u32 me = s[i], w = i;
+  *home = i;
   if (now - S_BIRTH(me) < MINOR) {
     if (!c->mom[i]) return i;
     w = c->mom[i] - 1;
@@ -58,15 +61,16 @@ static inline u32 leader(const Chunk *c, const u32 *s, u32 i, u32 now) {
     w = c->mate[i] - 1;
   }
   u32 k = youngest(c, s, w, now);
-  if (k) return k - 1;
-  return s[w] & S_ALIVE ? w : i;
+  if (!k && !(s[w] & S_ALIVE)) return i;
+  *home = w;
+  return k ? k - 1 : w;
 }
 
 static inline u32 key_of(const Chunk *c, u32 i) { return i < c->n0 ? c->first + c->stride * i : c->key[i - c->n0]; }
 
-// 정책 전의 이사: 한 해 뒤에 사는 곳. s는 이사를 정하는 사람의 상태다.
-static inline u32 plain_move(u32 s, u32 key, u32 year, u32 seed, u32 regions, const unsigned char *group, const Rates *r) {
-  u32 by = S_BIRTH(s), age = year - 1 - YEAR0 - by, reg = S_REGION(s);
+// 정책 전의 이사: 한 해 뒤에 사는 곳. s는 확률을 정하는 사람의 상태, key와 by는 난수를 정하는 사람의 열쇠와 출생연도다.
+static inline u32 plain_move(u32 s, u32 key, u32 by, u32 year, u32 seed, u32 regions, const unsigned char *group, const Rates *r) {
+  u32 age = year - 1 - YEAR0 - S_BIRTH(s), reg = S_REGION(s);
   if (age > AGES - 1) age = AGES - 1;
   u32 who = S_SEX(s) * AGES + age, row = (group[who] * regions + reg) * regions;
   if (draw(seed, key, by, year, EV_MOVE) >= r->move[reg * CELLS + who]) return reg;
@@ -75,8 +79,8 @@ static inline u32 plain_move(u32 s, u32 key, u32 year, u32 seed, u32 regions, co
 
 // 정책이 있어도 원래의 이사와 행선지(to)는 같은 난수로 정하고, 정책이 건드린 이사만 취소하거나 더한다.
 // 행선지 표를 통째로 바꾸면 정책과 관계없는 사람의 행선지까지 우연히 달라진다.
-static inline u32 policy_move(u32 to, u32 s, u32 key, u32 year, u32 seed, u32 regions, const unsigned char *group, const Rates *r) {
-  u32 by = S_BIRTH(s), age = year - 1 - YEAR0 - by, reg = S_REGION(s);
+static inline u32 policy_move(u32 to, u32 s, u32 key, u32 by, u32 year, u32 seed, u32 regions, const unsigned char *group, const Rates *r) {
+  u32 age = year - 1 - YEAR0 - S_BIRTH(s), reg = S_REGION(s);
   if (age > AGES - 1) age = AGES - 1;
   u32 who = S_SEX(s) * AGES + age, cell = reg * CELLS + who, row = (group[who] * regions + reg) * regions;
   if (to != reg) {
@@ -89,7 +93,7 @@ static inline u32 policy_move(u32 to, u32 s, u32 key, u32 year, u32 seed, u32 re
 }
 
 // 기준 세계에서 이미 계산한 값. 바꾼 세계에서도 상태가 같은 사람은 다시 계산하지 않고 물려받는다(대부분이 그렇다).
-typedef struct { u32 fate, lead, state, to; } Same;
+typedef struct { u32 fate, home, state, to; } Same;
 
 // 한 사람의 한 해. 다음 상태를 *next에 적고, 옆에 새로 생길 사람을 비트로 돌려준다(KID 아이, ARRIVAL 새로 등록된 또래).
 static inline u32 live(const Chunk *c, const u32 *state, u32 i, u32 key, u32 year, u32 seed, u32 regions,
@@ -110,12 +114,12 @@ static inline u32 live(const Chunk *c, const u32 *state, u32 i, u32 key, u32 yea
   // 출산은 이사 전 지역의 출산율을 따르고, 아이는 이사한 뒤의 지역에 등록된다.
   if (r->birth[cell] && draw(seed, key, by, year, EV_BIRTH) < r->birth[cell]) made |= KID;
   if (r->arrive[cell] && draw(seed, key, by, year, EV_ARRIVE) < r->arrive[cell]) made |= ARRIVAL;
-  u32 j = leader(c, state, i, year - 1 - YEAR0);
-  u32 boss = state[j], boss_key = j == i ? key : key_of(c, j), to;
-  if (known && j == same->lead && boss == same->state) to = same->to;
-  else to = plain_move(boss, boss_key, year, seed, regions, group, r);
-  *same = (Same){fate, j, boss, to};
-  if (r->policy) to = policy_move(to, boss, boss_key, year, seed, regions, group, r);
+  u32 home, j = leader(c, state, i, year - 1 - YEAR0, &home);
+  u32 boss = state[j], luck = home == i ? key : key_of(c, home), when = S_BIRTH(state[home]), to;
+  if (known && home == same->home && boss == same->state) to = same->to;
+  else to = plain_move(boss, luck, when, year, seed, regions, group, r);
+  *same = (Same){fate, home, boss, to};
+  if (r->policy) to = policy_move(to, boss, luck, when, year, seed, regions, group, r);
   if (t->lead) { t->lead[cell] += j == i; t->went[cell] += to != reg; }
   if (to != reg) {
     t->out[reg]++; t->in[to]++;

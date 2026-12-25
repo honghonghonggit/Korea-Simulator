@@ -42,12 +42,12 @@ const first = { region: new Float64Array(2 * R * F), ages: new Float64Array(2 * 
 }
 const policy = { birth: 100, young: 100, pull: 100, region: meta.regions.indexOf('경상북도 의성군') };
 
-function engineRules() {
+function engineRules(pull = policy.pull) {
   const groupAge = (lo, hi) => Uint8Array.from({ length: G }, (_, g) => { const e = meta.ageEdge, k = g % (G / 2); return e[k] >= lo && e[k + 1] <= hi ? 1 : 0; });
   const child = groupAge(0, 10);  // 가족의 이사는 막내의 이사율로 정해지므로 어린아이 묶음도 넣는다
   const mark = (f) => Uint8Array.from({ length: R }, (_, r) => (f(r) ? 1 : 0)), rules = [];
   if (policy.young !== 100) rules.push({ group: groupAge(18, 40).map((v, i) => v | child[i]), from: mark((r) => !capital[r]), to: mark((r) => capital[r]), factor: policy.young / 100 });
-  if (policy.pull !== 100) rules.push({ group: groupAge(0, 999), from: mark(() => true), to: mark((r) => r === policy.region), factor: policy.pull / 100 });
+  if (pull !== 100) rules.push({ group: groupAge(0, 999), from: mark(() => true), to: mark((r) => r === policy.region), factor: pull / 100 });
   return { birth: new Float32Array(R).fill(policy.birth / 100), rules };
 }
 const untouched = () => policy.birth === 100 && policy.young === 100 && policy.pull === 100;
@@ -159,7 +159,7 @@ function lineChart() {
 
 // ── 한 사람 ────────────────────────────────────────────
 document.querySelectorAll('.picks button').forEach((b) => b.addEventListener('click', () => {
-  if (series.length <= LAST - base) { $('life').innerHTML = '<p class="hint">2050년까지 계산이 끝나면 고를 수 있습니다.</p>'; return; }
+  if (goal?.busy || series.length <= LAST - base) { $('life').innerHTML = '<p class="hint">계산이 모두 끝나면 고를 수 있습니다.</p>'; return; }
   $('life').innerHTML = '<p class="hint">이 사람이 살아온 길을 되짚는 중입니다.</p>';
   workers[Math.floor(Math.random() * count)].postMessage({ type: 'pick', id: ++pickId, kind: b.dataset.k });
 }));
@@ -219,7 +219,9 @@ function controls() {
   $('pullName').textContent = full(policy.region); $('pullRo').textContent = ro(full(policy.region));
   [...$('presets').children].forEach((b, i) => b.setAttribute('aria-pressed', Object.entries(PRESETS[i][1]).every(([k, v]) => policy[k] === v)));
 }
-for (const k of ['birth', 'young', 'pull']) $(k).addEventListener('input', () => { policy[k] = +$(k).value; controls(); clearTimeout(timer); timer = setTimeout(start, 250); });
+for (const k of ['birth', 'young', 'pull']) $(k).addEventListener('input', () => {
+  if (goal?.busy) policy.pull = 100;  // 답을 찾다 만 배율을 남기지 않는다
+  policy[k] = +$(k).value; controls(); clearTimeout(timer); timer = setTimeout(start, 250); });
 function setMetric(m) { metric = m; [...$('metric').children].forEach((b) => b.setAttribute('aria-checked', b.dataset.m === m)); }
 $('metric').addEventListener('click', (e) => { if (e.target.dataset.m) { setMetric(e.target.dataset.m); draw(); } });
 $('year').max = LAST;
@@ -254,9 +256,8 @@ const share = (w, size) => chunksOf(w).slice(0, Math.max(1, Math.ceil(size / cou
 function probe(x) {
   return new Promise((ok) => {
     let n = 0; const sum = [0, 0], id = ++runId;
-    policy.pull = x * 100;
     goal.probed = (p) => { sum[0] += p[0]; sum[1] += p[1]; if (++n === count) ok(sum[1] / sum[0]); };
-    workers.forEach((w, i) => w.postMessage({ type: 'probe', id, seed: 1, years: LAST - base, chunks: share(i, 8), policy: engineRules(), region: policy.region }));
+    workers.forEach((w, i) => w.postMessage({ type: 'probe', id, seed: 1, years: LAST - base, chunks: share(i, 8), policy: engineRules(x * 100), region: policy.region }));
   });
 }
 const whole = () => new Promise((ok) => { goal.done = ok; start(true); });
@@ -264,10 +265,11 @@ async function seek() {
   const r = policy.region, target = first.region[r * F], me = goal = { busy: '지금대로의 미래를 계산하는 중' }, name = full(r);
   const say = (busy, html) => { me.busy = busy; me.html = html; showGoal(); };
   const known = policy.pull === 100 && series.length > LAST - base;  // 이미 끝낸 계산이 있으면 그대로 쓴다
-  policy.pull = 100; follow = true; setMetric('effect'); controls();
+  policy.pull = 100; follow = true; controls();
   if (!known) await whole();
   const plain = finalPop(0, r), without = finalPop(1, r);
-  if (without >= target) return say('', `${name}은 지금대로 가도 ${LAST}년에 ${comma(without)}명으로, 지금의 ${comma(target)}명보다 줄지 않습니다.`.replace(/(.)은 /, (m, c) => `${c}${(c.charCodeAt(0) - 0xac00) % 28 ? '은' : '는'} `));
+  if (without >= target) return say('', `${name}은 ${untouched() ? '지금대로 가도' : '이대로 가도'} ${LAST}년에 ${comma(without)}명으로, 지금의 ${comma(target)}명보다 줄지 않습니다.`.replace(/(.)은 /, (m, c) => `${c}${(c.charCodeAt(0) - 0xac00) % 28 ? '은' : '는'} `));
+  setMetric('effect'); draw();
   // 배율과 인구는 거의 비례하므로 두 점을 이은 직선으로 다음 배율을 정한다
   let a = [1, without], b = null, x = 1 + Math.min(1.5, 2 * (target / without - 1));
   for (let i = 1; i <= 3; i++) {
@@ -291,7 +293,7 @@ async function seek() {
   let more = 0;
   for (const d of series.slice(1)) more += (d.region[(R + r) * F + 5] - d.region[r * F + 5]) / (LAST - base);
   const got = finalPop(1, r), nowIn = series.slice(1).reduce((s, d) => s + d.region[r * F + 5], 0) / (LAST - base);
-  if (got < target * 0.99) return say('', `들어오는 이사를 <b>${MOST}배</b>로 늘려도 ${LAST}년에 ${comma(got)}명입니다. 이사만으로는 지금의 ${comma(target)}명을 지키지 못합니다.`);
+  if (got < target * 0.99 && policy.pull === MOST * 100) return say('', `들어오는 이사를 <b>${MOST}배</b>로 늘려도 ${LAST}년에 ${comma(got)}명입니다. 이사만으로는 지금의 ${comma(target)}명을 지키지 못합니다.`);
   say('', `들어오는 이사가 <b>${(policy.pull / 100).toFixed(2)}배</b>가 되어야 합니다. 해마다 평균 ${comma(nowIn)}명이 들어올 곳에 <b>${comma(more)}명이 더</b> 와야 하는 셈입니다. 그렇게 다시 계산한 ${LAST}년 인구는 ${comma(got)}명이고, 지금은 ${comma(target)}명입니다.`);
 }
 $('goal').addEventListener('click', seek);
