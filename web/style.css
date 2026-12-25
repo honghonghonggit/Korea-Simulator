@@ -21,7 +21,7 @@ nav button[aria-selected=true] { background: var(--ink); color: #fff; }
 .map { position: relative; background: var(--card); border-radius: 18px; overflow: hidden; }
 .maphead { position: absolute; inset: 16px 16px auto; display: flex; justify-content: space-between; align-items: start; gap: 12px; flex-wrap: wrap; z-index: 1; pointer-events: none; }
 .maphead > * { pointer-events: auto; }
-#korea { width: 100%; height: 100%; display: block; padding: 22px 10px 12px; }
+#korea { width: 100%; height: 100%; display: block; padding: 70px 10px 12px; }
 #korea path { stroke: #fff; stroke-width: .8; cursor: pointer; transition: fill .15s; }
 #korea path:hover { stroke: var(--ink); stroke-width: 1.6; }
 #korea path.sel { stroke: var(--ink); stroke-width: 2.6; }
